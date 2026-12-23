@@ -18,6 +18,10 @@
   let camRunning = false;
   let lastScannedPayload = "";
   let lastScanAt = 0;
+  let importVersion = 0;
+  const tickets = new Map();
+  let audioContext;
+  let signalTimer;
 
   // Helpers
   const $ = (id) => document.getElementById(id);
@@ -48,11 +52,27 @@
     return `yali-ticket-${regNo || "00000000"}-${clean || "guest"}.png`;
   }
 
-  function playBeep(type) {
+  // Start Web Audio during a user gesture, before camera permission resolves.
+  function enableSound() {
     if (!$("chkSound").checked) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      const ac = new AC();
+      audioContext ??= new AC();
+      if (audioContext.state !== "running") audioContext.resume().catch(() => {});
+      return audioContext;
+    } catch (_) {}
+  }
+
+  $("chkSound").addEventListener("change", enableSound);
+  $("btnTestSound").addEventListener("click", () => {
+    $("chkSound").checked = true;
+    playBeep("valid");
+  });
+
+  function playBeep(type) {
+    const ac = enableSound();
+    if (!ac) return;
+    try {
       const seq =
         type === "valid"
           ? [[660, 0, 0.11], [880, 0.12, 0.16]]
@@ -64,7 +84,7 @@
         const gain = ac.createGain();
         osc.frequency.value = freq;
         osc.type = type === "invalid" ? "sawtooth" : "sine";
-        gain.gain.setValueAtTime(0.08, ac.currentTime + delay);
+        gain.gain.setValueAtTime(0.22, ac.currentTime + delay);
         gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + delay + dur);
         osc.connect(gain);
         gain.connect(ac.destination);
@@ -138,6 +158,7 @@
         }
       }
     }
+    if (inQuotes) return [];
     if (field.length > 0 || row.length > 0) {
       row.push(field);
       rows.push(row);
@@ -164,7 +185,7 @@
       email: findColIndex(headers, [/^username$/, /email/]),
       name: findColIndex(headers, [/^name$/, /full name/]),
       phone: findColIndex(headers, [/phone/, /mobile/]),
-      regNo: findColIndex(headers, [/registration\s*no/, /\breg\b/, /roll/]),
+      regNo: findColIndex(headers, [/^(?:registration|reg)[\s_-]*(?:no\.?|number|#)?$/, /registration\s*no/, /\breg\b/, /roll/]),
       food: findColIndex(headers, [/preff?ered\s*food/, /\bfood\b/]),
       year: findColIndex(headers, [/^year$/]),
       gender: findColIndex(headers, [/gender/]),
@@ -232,7 +253,10 @@
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
     if (tabName === "scanner") {
-      setTimeout(() => $("manualScanInput").focus(), 120);
+      enableSound();
+      if (tickets.size) $("manualScanInput").focus();
+    } else if (camRunning) {
+      $("btnStopCam").click();
     }
   }
 
@@ -359,7 +383,7 @@
   $("btnVerifySingle").addEventListener("click", () => {
     const g = getFormGuest();
     switchTab("scanner");
-    $("manualScanInput").value = g.payload;
+    $("manualScanInput").value = "";
     handleScanInput(g.payload);
   });
 
@@ -370,6 +394,10 @@
     }
     const g = getFormGuest();
     const idx = guests.findIndex((x) => x.regNo === g.regNo || x.payload === g.payload);
+    if (idx >= 0 && tickets.has(g.regNo)) {
+      showToast("Update this registered guest in the CSV and upload it again.");
+      return;
+    }
     const entry = {
       id: g.payload,
       payload: g.payload,
@@ -395,19 +423,70 @@
   });
 
   // Bulk CSV Handling
-  function loadCSVText(text, sourceLabel) {
+  function lockGate(message) {
+    importVersion++;
+    tickets.clear();
+    lastScannedPayload = "";
+    $("manualScanInput").value = "";
+    $("gateList").textContent = message;
+    $("scanResultBox").className = "scan-result";
+    $("scanResultBox").innerHTML = '<div class="scan-status">Scanner locked</div><div>Upload your registration CSV to enable check-in.</div>';
+    $("gateSignal").hidden = true;
+    updateBadgesAndStats();
+    renderBulkTable();
+  }
+
+  function loadCSVText(text, sourceLabel, demo = false) {
     const { parsed, error } = parseGuestsFromCSVText(text);
-    if (error) {
-      showToast(error);
+    if (!demo && !error) {
+      const seen = new Set();
+      for (const guest of parsed) {
+        if (seen.has(guest.regNo)) {
+          tickets.delete(guest.regNo);
+          continue;
+        }
+        seen.add(guest.regNo);
+        if (/^\d{8}$/.test(guest.regNo) && /^[^\s@|]+@[^\s@|]+\.[^\s@|]+$/.test(guest.email)) {
+          tickets.set(guest.regNo, guest);
+        }
+      }
+    }
+    if (error || (!demo && !tickets.size)) {
+      const reason = error || "No valid, unique registration numbers with email addresses.";
+      lockGate("Locked · " + reason);
+      showToast(reason);
       return;
     }
     guests = parsed;
+    if (!demo) {
+      const skipped = guests.length - tickets.size;
+      $("gateList").textContent = sourceLabel + " · " + tickets.size + " eligible" +
+        (skipped ? " · " + skipped + " blocked (invalid or repeated registration)" : "");
+      $("scanResultBox").innerHTML = '<div class="scan-status">Ready to scan</div><div>Scan the full registration number and email barcode.</div>';
+    }
     saveState();
     renderBulkTable();
+    if ($("tab-scanner").classList.contains("active")) $("manualScanInput").focus();
     const warnCount = guests.filter((g) => g.warnings.length > 0).length;
     showToast(`Loaded ${guests.length} guests from ${sourceLabel}${warnCount ? ` (${warnCount} warnings)` : ""}`);
   }
 
+  async function importCSV(file) {
+    if (!file) return;
+    lockGate("Reading CSV…");
+    const version = importVersion;
+    try {
+      const text = await file.text();
+      if (version === importVersion) loadCSVText(text, file.name);
+    } catch (_) {
+      if (version === importVersion) {
+        lockGate("Locked · Could not read CSV");
+        showToast("Could not read CSV");
+      }
+    }
+  }
+
+  $("btnGateCsv").addEventListener("click", () => $("csvFileInput").click());
   $("btnChooseCsv").addEventListener("click", (e) => {
     e.stopPropagation();
     $("csvFileInput").click();
@@ -416,10 +495,7 @@
 
   $("csvFileInput").addEventListener("change", (e) => {
     const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => loadCSVText(String(reader.result || ""), file.name);
-    reader.readAsText(file);
+    importCSV(file);
     e.target.value = "";
   });
 
@@ -437,10 +513,7 @@
   });
   $("csvDropzone").addEventListener("drop", (e) => {
     const file = e.dataTransfer.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => loadCSVText(String(reader.result || ""), file.name);
-    reader.readAsText(file);
+    importCSV(file);
   });
 
   $("btnLoadSampleCsv").addEventListener("click", (e) => {
@@ -451,7 +524,8 @@
       '"2026/12/23 5:31:00 PM GMT+5:30","diya.menon@example.com","Diya Menon","9876543211","12500002","Veg","2nd Year","Female","Hostler","Yes"',
       '"2026/12/23 5:32:00 PM GMT+5:30","rohan.nair@example.com","Rohan Nair","9876543212","12400003","Non Veg","3rd Year","Male","Day Scholar","No"'
     ].join("\n");
-    loadCSVText(demoCsv, "Demo CSV (3 Fictional Guests)");
+    lockGate("Demo only · Upload your CSV for check-in");
+    loadCSVText(demoCsv, "Demo CSV (3 Fictional Guests)", true);
   });
 
   $("bulkSearch").addEventListener("input", renderBulkTable);
@@ -464,7 +538,7 @@
   });
 
   $("btnClearRegistry").addEventListener("click", () => {
-    if (!guests.length) return;
+    lockGate("Upload a registration CSV");
     guests = [];
     scanLog = [];
     saveState();
@@ -493,7 +567,10 @@
     $("stChecked").textContent = checked;
 
     $("scChecked").textContent = checked;
-    $("scPending").textContent = Math.max(0, total - checked);
+    $("scPending").textContent = Array.from(tickets.values()).filter(g => !g.checkedIn).length;
+    $("manualScanInput").disabled = !tickets.size;
+    $("manualScanForm").querySelector("button").disabled = !tickets.size;
+    $("btnStartCam").disabled = camRunning || !tickets.size;
     $("scNonVegIn").textContent = nonVegIn;
     $("scVegIn").textContent = vegIn;
 
@@ -552,7 +629,7 @@
             <div class="row-actions">
               <button class="btn btn-outline btn-sm" data-action="preview" data-id="${escapeHtml(g.id)}">Preview</button>
               <button class="btn btn-primary btn-sm" data-action="png" data-id="${escapeHtml(g.id)}">PNG</button>
-              <button class="btn btn-outline btn-sm" data-action="toggle-in" data-id="${escapeHtml(g.id)}">${g.checkedIn ? "Undo" : "Check In"}</button>
+              <button class="btn btn-outline btn-sm" data-action="toggle-in" ${!g.checkedIn && tickets.get(g.regNo) !== g ? "disabled" : ""} data-id="${escapeHtml(g.id)}">${g.checkedIn ? "Undo" : "Check In"}</button>
             </div>
           </td>
         </tr>`;
@@ -586,6 +663,7 @@
         g.checkedInAt = null;
         showToast(`Undid check-in for ${g.name}`);
       } else {
+        if (tickets.get(g.regNo) !== g) return;
         g.checkedIn = true;
         g.checkedInAt = new Date().toLocaleTimeString();
         scanLog.unshift({ time: g.checkedInAt, name: g.name, regNo: g.regNo, status: "valid" });
@@ -735,61 +813,43 @@
       .join("");
   }
 
-  function findGuestByScan(rawInput) {
-    const raw = String(rawInput || "").trim();
-    const low = raw.toLowerCase();
-    // Exact "<8-digit>|<email>" payload match first
-    let found = guests.find((g) => g.payload.toLowerCase() === low);
-    if (found) return found;
-    // Try split on "|" or whitespace
-    if (raw.includes("|")) {
-      const [rPart, ePart] = raw.split("|").map((s) => s.trim().toLowerCase());
-      found = guests.find((g) => g.regNo === rPart && (!ePart || g.email === ePart));
-      if (found) return found;
-      found = guests.find((g) => g.regNo === rPart);
-      if (found) return found;
-    }
-    // Reg No exact
-    if (/^\d{8}$/.test(raw)) {
-      return guests.find((g) => g.regNo === raw) || null;
-    }
-    // Email exact
-    found = guests.find((g) => g.email === low);
-    if (found) return found;
-    // Name contains
-    return guests.find((g) => g.name.toLowerCase().includes(low)) || null;
+  function signal(type, message) {
+    const banner = $("gateSignal");
+    clearTimeout(signalTimer);
+    banner.className = type;
+    banner.textContent = message;
+    banner.hidden = false;
+    signalTimer = setTimeout(() => { banner.hidden = true; }, 3000);
+    playBeep(type);
   }
 
-  function handleScanInput(raw) {
+  function handleScanInput(raw, camera = false) {
+    if (!tickets.size) {
+      showToast("Upload your registration CSV first");
+      return;
+    }
     const cleaned = String(raw || "").trim();
     if (!cleaned) return;
-    const now = Date.now();
-    if (cleaned === lastScannedPayload && now - lastScanAt < 2500) return;
-    lastScannedPayload = cleaned;
-    lastScanAt = now;
+    if (camera) {
+      if (!$("tab-scanner").classList.contains("active")) return;
+      const now = Date.now();
+      const held = cleaned === lastScannedPayload && now - lastScanAt < 1500;
+      lastScannedPayload = cleaned;
+      lastScanAt = now;
+      if (held) return;
+    }
 
     const time = new Date().toLocaleTimeString();
     const box = $("scanResultBox");
-    const g = findGuestByScan(cleaned);
-
-    if (!g) {
-      playBeep("invalid");
-      scanLog.unshift({ time, name: "Unknown ticket", regNo: "", raw: cleaned, status: "invalid" });
+    const g = tickets.get(cleaned.split("|", 1)[0]);
+    if (!g || g.payload !== cleaned.toLowerCase()) {
+      signal("invalid", "STOP · Ticket does not match CSV");
+      scanLog.unshift({ time, name: "Unknown ticket", regNo: "", status: "invalid" });
       box.className = "scan-result invalid";
-      const [maybeReg, maybeEmail] = cleaned.includes("|") ? cleaned.split("|") : [cleaned, ""];
       box.innerHTML = `
-        <div class="scan-status">✕ Invalid / Not Found</div>
-        <div class="scan-name" style="font-size:21px">Ticket not found in guest list</div>
-        <div class="scan-meta">Scanned: <span class="mono">${escapeHtml(cleaned)}</span></div>
-        <div class="btn-row">
-          <button class="btn btn-outline btn-sm" id="btnQuickRegister">Register This Guest in Generator</button>
-        </div>`;
-      $("btnQuickRegister").addEventListener("click", () => {
-        if (/^\d{8}$/.test((maybeReg || "").trim())) $("inRegNo").value = maybeReg.trim();
-        if (maybeEmail && maybeEmail.includes("@")) $("inEmail").value = maybeEmail.trim();
-        updateLivePreview();
-        switchTab("generator");
-      });
+        <div class="scan-status">Stop · Do not admit</div>
+        <div class="scan-name" style="font-size:21px">No matching ticket in this CSV</div>
+        <div class="scan-meta">Scanned: <span class="mono">${escapeHtml(cleaned)}</span></div>`;
       saveState();
       renderScanLog();
       return;
@@ -805,31 +865,19 @@
         : "background:#ecefee;color:#4a5450;border:2px solid #8a9590";
 
     if (g.checkedIn) {
-      playBeep("duplicate");
+      signal("duplicate", "STOP · Already checked in");
       scanLog.unshift({ time, name: g.name, regNo: g.regNo, status: "duplicate" });
       box.className = "scan-result duplicate";
       box.innerHTML = `
-        <div class="scan-status">⚠ Already Checked In at ${escapeHtml(g.checkedInAt || "earlier")}</div>
+        <div class="scan-status">STOP · Already Checked In at ${escapeHtml(g.checkedInAt || "earlier")}</div>
         <div class="scan-name">${escapeHtml(g.name)}</div>
         <div class="scan-meta"><span class="mono">${escapeHtml(g.regNo)}</span> · ${escapeHtml(g.email)}<br>${escapeHtml([g.year, g.stay, g.phone].filter(Boolean).join(" · "))}</div>
         <div class="scan-badges">
           <span class="scan-big-badge" style="${foodBadgeStyle}">Food: ${escapeHtml(g.food)}</span>
           <span class="scan-big-badge" style="${wineBadgeStyle}">Wine: ${escapeHtml(g.wine)}</span>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-outline btn-sm" id="btnUndoLast">Undo Check-In</button>
         </div>`;
-      $("btnUndoLast").addEventListener("click", () => {
-        g.checkedIn = false;
-        g.checkedInAt = null;
-        saveState();
-        renderBulkTable();
-        renderScanLog();
-        box.className = "scan-result";
-        box.innerHTML = `<div class="scan-status">Check-In Undone</div><div class="scan-name" style="font-size:20px">${escapeHtml(g.name)} is back to Pending</div>`;
-      });
     } else {
-      playBeep("valid");
+      signal("valid", "✓ ADMIT · " + g.name + " · " + g.regNo);
       g.checkedIn = true;
       g.checkedInAt = time;
       scanLog.unshift({ time, name: g.name, regNo: g.regNo, status: "valid" });
@@ -853,13 +901,15 @@
     e.preventDefault();
     const val = $("manualScanInput").value.trim();
     if (!val) return;
-    lastScannedPayload = ""; // allow explicit manual re-check
     handleScanInput(val);
     $("manualScanInput").value = "";
     $("manualScanInput").focus();
   });
 
   $("btnStartCam").addEventListener("click", async () => {
+    if (!tickets.size || camRunning) return;
+    enableSound();
+    lastScannedPayload = "";
     $("camError").textContent = "";
     if (typeof Html5Qrcode === "undefined") {
       $("camError").textContent = "Camera scanner library failed to load.";
@@ -877,8 +927,8 @@
         : undefined;
       await html5Scanner.start(
         { facingMode: "environment" },
-        { fps: 12, qrbox: { width: 260, height: 220 }, formatsToSupport: formats },
-        (decodedText) => handleScanInput(decodedText),
+        { fps: 12, formatsToSupport: formats },
+        (decodedText) => handleScanInput(decodedText, true),
         () => {}
       );
       camRunning = true;
@@ -900,7 +950,7 @@
       } catch (_) {}
     }
     camRunning = false;
-    $("btnStartCam").disabled = false;
+    $("btnStartCam").disabled = !tickets.size;
     $("btnStopCam").disabled = true;
     $("camPlaceholder").style.display = "flex";
     $("camStatusTag").textContent = "Idle";
@@ -910,8 +960,7 @@
   // Boot
   (async function init() {
     loadState();
-    updateBadgesAndStats();
-    renderBulkTable();
+    lockGate("Upload your registration CSV each time you open this page");
     renderScanLog();
     await updateLivePreview();
 

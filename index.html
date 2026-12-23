@@ -6,7 +6,7 @@
   <title>Yali Christmas Ticket Studio — Generator, Bulk CSV & Scanner</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Allura&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=gate2">
   <script src="vendor/JsBarcode.all.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/html5-qrcode.min.js"></script>
@@ -232,16 +232,22 @@
       <div class="panel-heading">
         <div>
           <h1>Live Barcode Scanner & Gate Check-In</h1>
-          <p>Scan tickets with your phone/laptop camera, a USB barcode gun, or look up guests by Reg No., Email, or Name.</p>
+          <p>Upload your CSV, then scan a ticket to check in automatically. Both the registration number and email must match.</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <label class="btn btn-outline btn-sm" style="cursor:pointer">
             <input type="checkbox" id="chkSound" checked style="margin-right:4px"> Sound Chime
           </label>
+          <button class="btn btn-outline btn-sm" id="btnTestSound">Test chime</button>
           <button class="btn btn-outline" id="btnExportCheckins">Export Check-In Log CSV</button>
         </div>
       </div>
 
+      <div class="btn-row" style="margin-bottom:16px">
+        <button class="btn btn-primary" id="btnGateCsv">Upload guest CSV</button>
+        <strong id="gateList" role="status"></strong>
+      </div>
+      <div id="gateSignal" role="alert" hidden></div>
       <div class="scan-grid">
         <div class="card">
           <div class="card-title">
@@ -263,9 +269,9 @@
 
           <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
 
-          <div class="card-title" style="margin-bottom:10px">USB Scanner Gun / Manual Lookup</div>
+          <div class="card-title" style="margin-bottom:10px">USB Scanner Gun / Manual Entry</div>
           <form id="manualScanForm" style="display:flex;gap:8px">
-            <input class="search-input" id="manualScanInput" style="flex:1;width:auto" placeholder="Scan 12600001|email or type Reg No. / Name" autocomplete="off">
+            <input class="search-input" id="manualScanInput" style="flex:1;width:auto" placeholder="12600001|guest@example.com" autocomplete="off">
             <button class="btn btn-forest" type="submit">Verify</button>
           </form>
           <div class="hint">USB handheld scanners type straight into this box and press Enter automatically.</div>
@@ -273,9 +279,6 @@
 
         <div style="display:flex;flex-direction:column;gap:18px">
           <div class="scan-result" id="scanResultBox">
-            <div class="scan-status">Waiting for Scan</div>
-            <div class="scan-name" style="font-size:22px;color:var(--muted)">Ready to verify Yali tickets</div>
-            <div class="scan-meta">Load your CSV in the Bulk CSV tab first (or save a guest from Generator) so all attendees are searchable instantly (data stays locally in your browser).</div>
           </div>
 
           <div class="card">
@@ -336,6 +339,6 @@
   <div id="printSheet"></div>
   <div class="toast" id="toast"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=gate2"></script>
 </body>
 </html>

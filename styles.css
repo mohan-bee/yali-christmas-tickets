@@ -902,3 +902,28 @@ tbody tr:hover td { background: #fcf9f5; }
     margin: 6mm;
   }
 }
+
+/* Keep the gate decision visible above the camera on narrow screens. */
+#gateSignal {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(94vw, 640px);
+  padding: 20px;
+  border-radius: 14px;
+  box-shadow: 0 6px 24px #0003;
+  z-index: 150;
+  background: #a6231c;
+  color: white;
+  text-align: center;
+  font-size: clamp(18px, 4vw, 26px);
+  font-weight: 800;
+  pointer-events: none;
+}
+#gateSignal.valid { background: #087536; }
+#gateList, #gateSignal, .scan-result { overflow-wrap: anywhere; }
+.scan-result.valid { background: #ceffdb; border-width: 4px; }
+.scan-result.valid .scan-status, .scan-result.invalid .scan-status,
+.scan-result.duplicate .scan-status { font-size: 16px; letter-spacing: .04em; }
+#manualScanInput { min-width: 0; }
