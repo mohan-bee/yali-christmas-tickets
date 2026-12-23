@@ -421,39 +421,36 @@
       ctx.fillText(meta, sx, 235);
     }
 
-    // Food & Wine badges side-by-side!
-    ctx.fillStyle = "#9B2019";
-    ctx.font = "400 24px 'Allura', cursive";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText("Food:", sx, 278);
-    ctx.fillText("Wine:", sx + 108, 278);
-
-    const isVeg = food === "Veg";
-    drawPill(ctx, isVeg ? "VEG" : "NON VEG", sx, 286, {
-      bg: isVeg ? "#E6F4EC" : "#FCECEB",
-      border: isVeg ? "#1E7B48" : "#A6231C",
-      color: isVeg ? "#145A34" : "#8A1913",
-      font: "800 10.5px Montserrat, sans-serif",
-      padX: 10,
-      height: 21
+    // The same full payload is available to both legacy USB readers and cameras.
+    drawStubLabel("Food:", 275);
+    drawPill(ctx, food.toUpperCase(), sx, 282, {
+      bg: "#E6F4EC", border: "#1E7B48", color: "#145A34",
+      font: "800 10.5px Montserrat, sans-serif", padX: 10, height: 21
+    });
+    drawStubLabel("Wine:", 333);
+    drawPill(ctx, wine.toUpperCase(), sx, 340, {
+      bg: "#FDF2DC", border: "#B88424", color: "#7F560C",
+      font: "800 10.5px Montserrat, sans-serif", padX: 10, height: 21
     });
 
-    const hasWine = wine === "Yes";
-    drawPill(ctx, hasWine ? "YES" : "NO", sx + 108, 286, {
-      bg: hasWine ? "#FDF2DC" : "#ECEFEE",
-      border: hasWine ? "#B88424" : "#7D8883",
-      color: hasWine ? "#7F560C" : "#4A5450",
-      font: "800 10.5px Montserrat, sans-serif",
-      padX: 13,
-      height: 21
-    });
-
-    // Date micro-confirm line on stub
-    drawStubLabel("Date:", 342);
+    const qr = global.qrcode(0, "M");
+    qr.addData(payload);
+    qr.make();
+    const count = qr.getModuleCount();
+    ctx.save();
+    ctx.resetTransform();
+    const unit = Math.floor(122 * scale / (count + 8));
+    const left = Math.round(996 * scale - count * unit / 2);
+    const top = Math.round(311 * scale - count * unit / 2);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(left - 4*unit, top - 4*unit, (count+8)*unit, (count+8)*unit);
     ctx.fillStyle = "#111614";
-    ctx.font = "800 12.5px Montserrat, sans-serif";
-    ctx.fillText("24TH DEC · 5:30 PM", sx, 360);
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect(left + c*unit, top + r*unit, unit, unit);
+      }
+    }
+    ctx.restore();
 
     return { payload, width: canvas.width, height: canvas.height };
   }
