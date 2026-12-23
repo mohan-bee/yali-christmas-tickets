@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yali Christmas Ticket Studio — Generator, Bulk CSV & Scanner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Allura&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/JsBarcode.all.min.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="vendor/html5-qrcode.min.js"></script>
+  <script src="ticket-renderer.js"></script>
+</head>
+<body>
+  <div class="candy-bar"></div>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img class="brand-logo" src="assets/yali-logo-forest.png" alt="Yali">
+        <div>
+          <div class="brand-title">Yali Ticket Studio</div>
+          <div class="brand-sub">Christmas Party · 24 Dec · 5:30 PM</div>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="generator" role="tab">Generator</button>
+        <button class="tab-btn" data-tab="bulk" role="tab">
+          Bulk CSV <span class="badge-count" id="navGuestCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="scanner" role="tab">
+          Scanner <span class="badge-count" id="navCheckedCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="samples" role="tab">Sample Ticket</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: SINGLE TICKET GENERATOR -->
+    <section class="tab-panel active" id="tab-generator">
+      <div class="panel-heading">
+        <div>
+          <h1>Custom Ticket & Barcode Generator</h1>
+          <p>Enter an 8-digit Registration No. and Email to generate a scannable Code-128 ticket (<span class="mono">&lt;8-digit&gt;|&lt;email&gt;</span>).</p>
+        </div>
+        <button class="btn btn-outline" id="btnResetGen">Reset Sample</button>
+      </div>
+
+      <div class="gen-grid">
+        <div class="card">
+          <div class="card-title">Ticket Details</div>
+
+          <div class="barcode-core-box">
+            <div class="core-label">◆ Barcode Key (Required)</div>
+            <div class="field">
+              <label for="inRegNo">8-Digit Registration No.</label>
+              <input id="inRegNo" type="text" inputmode="numeric" maxlength="8" placeholder="12600001" value="12600001" autocomplete="off">
+              <div class="hint" id="regHint">Must be exactly 8 digits</div>
+            </div>
+            <div class="field">
+              <label for="inEmail">Email Address</label>
+              <input id="inEmail" type="email" placeholder="aarav.kumar@example.com" value="aarav.kumar@example.com" autocomplete="off">
+              <div class="hint" id="emailHint">Combined with Reg No. inside the Code-128 barcode</div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="inName">Attendee Name</label>
+            <input id="inName" type="text" placeholder="Full Name" value="Aarav Kumar" autocomplete="off">
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="inFood">Food Preference</label>
+              <select id="inFood">
+                <option value="Non Veg" selected>Non Veg</option>
+                <option value="Veg">Veg</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inWine">Wine (Non-Alc.)</label>
+              <select id="inWine">
+                <option value="Yes" selected>Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="inYear">Year</label>
+              <select id="inYear">
+                <option value="1st Year" selected>1st Year</option>
+                <option value="2nd Year">2nd Year</option>
+                <option value="3rd Year">3rd Year</option>
+                <option value="4th Year">4th Year</option>
+                <option value="Guest">Guest</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inStay">Hostler / Day</label>
+              <select id="inStay">
+                <option value="Hostler" selected>Hostler</option>
+                <option value="Day Scholar">Day Scholar</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="inPhone">Phone Number (Optional)</label>
+            <input id="inPhone" type="text" placeholder="+91 9876543210" value="9876543210">
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-forest" id="btnAddToRegistry" style="flex:1">Save to Guest List</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Live Ticket Preview · 3300 × 1260 px</span>
+            <span class="tag tag-in" id="previewStatus">Barcode Ready</span>
+          </div>
+          <div class="preview-wrap">
+            <canvas id="liveTicketCanvas"></canvas>
+          </div>
+          <div class="payload-strip">
+            <div>
+              <div class="payload-label">Encoded Code-128 Barcode Payload</div>
+              <div class="payload-code" id="payloadDisplay">12600001|aarav.kumar@example.com</div>
+            </div>
+            <button class="btn btn-outline btn-sm" id="btnCopyPayload">Copy Payload</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnDownloadSingle">Download Ticket PNG</button>
+            <button class="btn btn-outline" id="btnPrintSingle">Print Ticket</button>
+            <button class="btn btn-outline" id="btnVerifySingle">Verify Barcode in Scanner</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: BULK CSV UPLOAD -->
+    <section class="tab-panel" id="tab-bulk">
+      <div class="panel-heading">
+        <div>
+          <h1>Bulk CSV Ticket Generator</h1>
+          <p>Upload <strong>Christmas Registration.csv</strong> to parse multiline headers, clean whitespace, validate 8-digit Reg Nos., and generate all tickets in bulk.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-forest" id="btnDownloadZip" disabled>Download All ZIP</button>
+          <button class="btn btn-outline" id="btnPrintAll" disabled>Print Sheet</button>
+          <button class="btn btn-outline" id="btnExportCsv" disabled>Export Guest CSV</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="dropzone" id="csvDropzone">
+          <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden>
+          <div class="dropzone-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <h3>Drop Christmas Registration.csv here</h3>
+          <p>Supports Google Forms quoted multiline headers, trailing spaces, and duplicate/phone validation.</p>
+          <div class="dropzone-actions">
+            <button class="btn btn-primary" type="button" id="btnChooseCsv">Choose CSV File</button>
+            <button class="btn btn-outline" type="button" id="btnLoadSampleCsv">Load Demo CSV (3 Fictional Guests)</button>
+          </div>
+        </div>
+        <div class="progress-wrap" id="zipProgressWrap">
+          <div class="progress-fill" id="zipProgressFill"></div>
+          <div class="progress-text" id="zipProgressText">Preparing…</div>
+        </div>
+      </div>
+
+      <div class="stats-grid" id="bulkStats">
+        <div class="stat-card"><div class="stat-val" id="stTotal">0</div><div class="stat-lbl">Total Guests</div></div>
+        <div class="stat-card"><div class="stat-val red" id="stNonVeg">0</div><div class="stat-lbl">Non Veg</div></div>
+        <div class="stat-card"><div class="stat-val green" id="stVeg">0</div><div class="stat-lbl">Veg</div></div>
+        <div class="stat-card"><div class="stat-val gold" id="stWineYes">0</div><div class="stat-lbl">Wine · Yes</div></div>
+        <div class="stat-card"><div class="stat-val" id="stWineNo">0</div><div class="stat-lbl">Wine · No</div></div>
+        <div class="stat-card"><div class="stat-val green" id="stChecked">0</div><div class="stat-lbl">Checked In</div></div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <input class="search-input" id="bulkSearch" type="search" placeholder="Search name, reg no., email, phone…">
+          <div class="filter-pills" id="bulkFilters">
+            <button class="pill-btn active" data-filter="all">All</button>
+            <button class="pill-btn" data-filter="nonveg">Non Veg</button>
+            <button class="pill-btn" data-filter="veg">Veg</button>
+            <button class="pill-btn" data-filter="wineyes">Wine Yes</button>
+            <button class="pill-btn" data-filter="wineno">Wine No</button>
+            <button class="pill-btn" data-filter="checked">Checked In</button>
+            <button class="pill-btn" data-filter="pending">Pending</button>
+            <button class="pill-btn" data-filter="warn">Warnings</button>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btnClearRegistry">Clear List</button>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>Reg No.</th>
+                <th>Email</th>
+                <th>Phone</th>
+                <th>Year / Stay</th>
+                <th>Food</th>
+                <th>Wine</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="bulkTableBody">
+              <tr><td colspan="10" class="empty-state">No guests loaded yet. Upload your CSV or click <strong>Load Demo CSV (3 Fictional Guests)</strong> above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: BARCODE SCANNER & CHECK-IN -->
+    <section class="tab-panel" id="tab-scanner">
+      <div class="panel-heading">
+        <div>
+          <h1>Live Barcode Scanner & Gate Check-In</h1>
+          <p>Scan tickets with your phone/laptop camera, a USB barcode gun, or look up guests by Reg No., Email, or Name.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="btn btn-outline btn-sm" style="cursor:pointer">
+            <input type="checkbox" id="chkSound" checked style="margin-right:4px"> Sound Chime
+          </label>
+          <button class="btn btn-outline" id="btnExportCheckins">Export Check-In Log CSV</button>
+        </div>
+      </div>
+
+      <div class="scan-grid">
+        <div class="card">
+          <div class="card-title">
+            <span>Camera Scanner</span>
+            <span class="tag tag-pending" id="camStatusTag">Idle</span>
+          </div>
+          <div class="camera-box">
+            <div id="qrReader"></div>
+            <div class="camera-placeholder" id="camPlaceholder">
+              Click <strong>Start Camera</strong> to scan vertical Code-128 barcodes.<br>
+              <span style="font-size:11px;opacity:0.75;display:inline-block;margin-top:8px">Works directly on HTTPS (GitHub Pages) or <code>http://localhost</code> on phones and laptops.</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnStartCam" style="flex:1">Start Camera</button>
+            <button class="btn btn-outline" id="btnStopCam" disabled style="flex:1">Stop Camera</button>
+          </div>
+          <div class="hint" id="camError" style="margin-top:8px"></div>
+
+          <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+
+          <div class="card-title" style="margin-bottom:10px">USB Scanner Gun / Manual Lookup</div>
+          <form id="manualScanForm" style="display:flex;gap:8px">
+            <input class="search-input" id="manualScanInput" style="flex:1;width:auto" placeholder="Scan 12600001|email or type Reg No. / Name" autocomplete="off">
+            <button class="btn btn-forest" type="submit">Verify</button>
+          </form>
+          <div class="hint">USB handheld scanners type straight into this box and press Enter automatically.</div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:18px">
+          <div class="scan-result" id="scanResultBox">
+            <div class="scan-status">Waiting for Scan</div>
+            <div class="scan-name" style="font-size:22px;color:var(--muted)">Ready to verify Yali tickets</div>
+            <div class="scan-meta">Load your CSV in the Bulk CSV tab first (or save a guest from Generator) so all attendees are searchable instantly (data stays locally in your browser).</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Live Gate Summary</div>
+            <div class="stats-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:0">
+              <div class="stat-card"><div class="stat-val green" id="scChecked">0</div><div class="stat-lbl">Checked In</div></div>
+              <div class="stat-card"><div class="stat-val" id="scPending">0</div><div class="stat-lbl">Pending</div></div>
+              <div class="stat-card"><div class="stat-val red" id="scNonVegIn">0</div><div class="stat-lbl">Non Veg In</div></div>
+              <div class="stat-card"><div class="stat-val green" id="scVegIn">0</div><div class="stat-lbl">Veg In</div></div>
+            </div>
+            <div class="card-title" style="margin:18px 0 8px">Recent Scan Log</div>
+            <div class="scan-log-list" id="scanLogList">
+              <div class="empty-state" style="padding:20px">No scans recorded yet.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: 3 SAMPLE TICKETS -->
+    <section class="tab-panel" id="tab-samples">
+      <div class="panel-heading">
+        <div>
+          <h1>Sample Customized Ticket</h1>
+          <p>Demo preview rendered with fictional guest data so no attendee information is published publicly. Upload your local <strong>Christmas Registration.csv</strong> in Bulk CSV — everything runs 100% in your browser.</p>
+        </div>
+      </div>
+      <div class="samples-grid">
+        <div class="card sample-card">
+          <div class="sample-meta">
+            <div><strong>Demo Ticket · Aarav Kumar</strong> — <span class="mono">12600001|aarav.kumar@example.com</span> · Non Veg · Wine Yes · 1st Year</div>
+            <a class="btn btn-primary btn-sm" href="samples/yali-ticket-demo.png" download>Download PNG</a>
+          </div>
+          <img src="samples/yali-ticket-demo.png" alt="Yali Christmas Ticket Demo">
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Preview Modal -->
+  <div class="modal" id="previewModal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <strong id="modalTitle" style="font-size:16px">Ticket Preview</strong>
+          <div class="hint mono" id="modalPayload"></div>
+        </div>
+        <button class="btn btn-outline btn-sm" id="btnCloseModal">Close</button>
+      </div>
+      <canvas id="modalCanvas"></canvas>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button class="btn btn-outline" id="btnModalPrint">Print Ticket</button>
+        <button class="btn btn-primary" id="btnModalDownload">Download PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="printSheet"></div>
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
