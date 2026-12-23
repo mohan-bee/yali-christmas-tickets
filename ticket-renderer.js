@@ -390,50 +390,47 @@
     };
 
     // To: (Attendee Name)
-    drawStubLabel("To:", 62);
+    drawStubLabel("To:", 72);
     ctx.fillStyle = "#111614";
     const nameUpper = name.toUpperCase();
     const nameSize = fitText(ctx, nameUpper, sMaxW, "Montserrat, sans-serif", "800", 16.5, 11);
     ctx.font = `800 ${nameSize}px Montserrat, sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(nameUpper, sx, 81);
+    ctx.fillText(nameUpper, sx, 92);
 
     // Reg No: (8-digit Registration Number)
-    drawStubLabel("Reg No:", 114);
+    drawStubLabel("Reg No:", 134);
     ctx.fillStyle = "#111614";
     ctx.font = "800 16px Montserrat, sans-serif";
-    ctx.fillText(regNo, sx, 140);
+    ctx.fillText(regNo, sx, 160);
 
     // Email (compact clean line so it is visibly bound to barcode)
     ctx.fillStyle = "#5B645F";
     const emailSize = fitText(ctx, email, sMaxW, "Montserrat, sans-serif", "600", 9.2, 6.8);
     ctx.font = `600 ${emailSize}px Montserrat, sans-serif`;
-    ctx.fillText(email, sx, 155);
+    ctx.fillText(email, sx, 176);
 
     // Year / Stay
     if (year || stay) {
-      drawStubLabel("Pass Info:", 184);
+      drawStubLabel("Pass Info:", 216);
       const meta = [year, stay].filter(Boolean).join("  ·  ").toUpperCase();
       ctx.fillStyle = "#1D2621";
       const metaSize = fitText(ctx, meta, sMaxW, "Montserrat, sans-serif", "700", 11.5, 9);
       ctx.font = `700 ${metaSize}px Montserrat, sans-serif`;
-      ctx.fillText(meta, sx, 202);
+      ctx.fillText(meta, sx, 235);
     }
 
     // Food & Wine badges side-by-side!
-    drawStubLabel("Food:", 240);
-    drawStubLabel("Wine:", 240); // overwritten horizontally below
-    // Redraw cleanly with column alignment
-    ctx.fillStyle = "#FBF6F1";
-    ctx.fillRect(sx - 2, 218, sMaxW, 30);
     ctx.fillStyle = "#9B2019";
     ctx.font = "400 24px 'Allura', cursive";
-    ctx.fillText("Food:", sx, 240);
-    ctx.fillText("Wine:", sx + 108, 240);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText("Food:", sx, 278);
+    ctx.fillText("Wine:", sx + 108, 278);
 
     const isVeg = food === "Veg";
-    drawPill(ctx, isVeg ? "VEG" : "NON VEG", sx, 248, {
+    drawPill(ctx, isVeg ? "VEG" : "NON VEG", sx, 286, {
       bg: isVeg ? "#E6F4EC" : "#FCECEB",
       border: isVeg ? "#1E7B48" : "#A6231C",
       color: isVeg ? "#145A34" : "#8A1913",
@@ -443,7 +440,7 @@
     });
 
     const hasWine = wine === "Yes";
-    drawPill(ctx, hasWine ? "YES" : "NO", sx + 108, 248, {
+    drawPill(ctx, hasWine ? "YES" : "NO", sx + 108, 286, {
       bg: hasWine ? "#FDF2DC" : "#ECEFEE",
       border: hasWine ? "#B88424" : "#7D8883",
       color: hasWine ? "#7F560C" : "#4A5450",
@@ -452,17 +449,11 @@
       height: 21
     });
 
-    // From:
-    drawStubLabel("From:", 307);
-    ctx.fillStyle = "#111614";
-    ctx.font = "800 14.5px Montserrat, sans-serif";
-    ctx.fillText("YALI  ·  LPU", sx, 325);
-
     // Date micro-confirm line on stub
-    drawStubLabel("Date:", 358);
+    drawStubLabel("Date:", 342);
     ctx.fillStyle = "#111614";
     ctx.font = "800 12.5px Montserrat, sans-serif";
-    ctx.fillText("24TH DEC · 5:30 PM", sx, 375);
+    ctx.fillText("24TH DEC · 5:30 PM", sx, 360);
 
     return { payload, width: canvas.width, height: canvas.height };
   }
