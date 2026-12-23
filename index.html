@@ -3,75 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Yali Christmas · Guest check-in</title>
-  <link rel="stylesheet" href="styles.css?v=3">
+  <title>Yali Christmas · Tickets</title>
+  <link rel="stylesheet" href="styles.css?v=4">
   <link href="https://fonts.googleapis.com/css2?family=Allura&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <script defer src="vendor/zxing.js"></script>
-  <script defer src="scanner.js?v=3"></script>
-  <script defer src="vendor/JsBarcode.all.min.js"></script>
-  <script defer src="vendor/qrcode.js"></script>
   <script defer src="vendor/jszip.min.js"></script>
-  <script defer src="ticket-renderer.js?v=3"></script>
-  <script defer src="app.js?v=3"></script>
+  <script defer src="ticket-renderer.js?v=4"></script>
+  <script defer src="app.js?v=4"></script>
 </head>
 <body>
 <header class="app-header">
   <div class="wrap top">
     <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 1v22M2.47 6.5l19.06 11M2.47 17.5l19.06-11M9 3l3 3 3-3M9 21l3-3 3 3M3 10l4-1-1-4m12 14-1-4 4-1M3 14l4 1-1 4M18 5l-1 4 4 1"/></svg>Yali <em>Christmas</em></div>
     <nav aria-label="Workspace">
-      <button class="tab-btn active" data-tab="scanner"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5Q3 3 5 3H8M16 3H19Q21 3 21 5V8M21 16V19Q21 21 19 21H16M8 21H5Q3 21 3 19V16M3 12H21"/></svg>Scanner</button>
+      <button class="tab-btn active" data-tab="generator"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/></svg>Tickets</button>
       <button class="tab-btn" data-tab="bulk"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4a3.5 3.5 0 0 1 0 7M18 15q4 1 4 6"/></svg>Guests</button>
-      <button class="tab-btn" data-tab="generator"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/></svg>Tickets</button>
     </nav>
     <span class="date">24 Dec <b>·</b> 5:30 PM</span>
   </div>
 </header>
 <main class="wrap container">
   <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden>
-  <input type="file" id="photoInput" accept="image/*" hidden>
-  <section id="tab-scanner" class="tab-panel active">
-    <div class="heading">
-      <h1>Ticket scanner</h1>
-      <label class="sound"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>Sound<input type="checkbox" id="chkSound" checked></label>
-    </div>
-    <div class="layout">
-      <div class="card reader">
-        <div id="viewfinder">
-          <video id="camera" muted playsinline hidden></video>
-          <div id="guide" hidden></div>
-          <div id="camPlaceholder">
-            <div class="frame"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/></svg></div>
-            <h2 id="promptTitle">Load your guest list</h2>
-            <p id="promptHint">Use a CSV with registration numbers and emails.</p>
-            <button id="btnGateCsv"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>Upload guest CSV</button>
-            <button id="btnStartCam" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4q1 0 1 1v11q0 1-1 1H3q-1 0-1-1V8q0-1 1-1M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>Start camera</button>
-          </div>
-          <button id="btnStopCam" hidden>Stop camera</button>
-          <div id="gateSignal" role="alert" hidden></div>
-        </div>
-        <div id="camError" role="alert"></div>
-        <div class="controls">
-          <button id="btnPhoto"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 17l6-6 5 5 3-3 4 4M17 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0"/></svg>Scan photo</button>
-          <button id="btnManual"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v14H2zM6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></svg>Manual entry</button>
-        </div>
-        <form id="manualScanForm" hidden>
-          <input id="manualScanInput" aria-label="Full barcode" placeholder="12600001|guest@example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <button class="primary">Check in</button>
-        </form>
-        <div id="scanResultBox" aria-live="polite" hidden></div>
-      </div>
-      <aside class="card summary">
-        <div class="between"><h2>Attendance</h2><button class="link" id="manage">Guests ↗</button></div>
-        <div class="numbers"><strong id="scChecked">0</strong> / <span id="eligible">0</span> checked in</div>
-        <progress id="attendance" aria-label="Guests checked in" max="1" value="0"></progress>
-        <div class="between small"><span id="gateList" role="status">No CSV loaded</span><button id="replace" class="link" hidden>Replace</button></div>
-        <hr>
-        <h2>Recent scans</h2>
-        <div id="scanLogList"></div>
-      </aside>
-    </div>
-    <p class="foot">Check-ins stay in this browser. Use one device at the gate.</p>
-  </section>
   <section id="tab-bulk" class="tab-panel">
     <div class="heading"><h1>Guests <span id="navGuestCount"></span></h1>
       <button class="primary" id="btnChooseCsv"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>Upload CSV</button>
@@ -128,12 +79,11 @@
       </details>
     </div>
   </section>
-  <section id="tab-generator" class="tab-panel">
+  <section id="tab-generator" class="tab-panel active">
     <div class="heading"><h1>Create ticket</h1><button id="btnResetGen">Reset sample</button></div>
     <div class="layout editor">
       <div class="card fields">
-<div class="barcode-core-box">
-            <div class="core-label">Ticket details</div>
+        <div>
             <div class="field">
               <label for="inRegNo">8-Digit Registration No.</label>
               <input id="inRegNo" type="text" inputmode="numeric" maxlength="8" placeholder="12600001" value="12600001" autocomplete="off">
@@ -142,7 +92,7 @@
             <div class="field">
               <label for="inEmail">Email Address</label>
               <input id="inEmail" type="email" placeholder="aarav.kumar@example.com" value="aarav.kumar@example.com" autocomplete="off">
-              <div class="hint" id="emailHint">Combined with Reg No. inside the Code-128 barcode</div>
+              <div class="hint" id="emailHint">Enter a valid email address</div>
             </div>
           </div>
 
@@ -198,12 +148,7 @@
       <div class="card preview">
         <div class="between"><h2>Ticket preview</h2><span id="previewStatus"></span></div>
         <canvas id="liveTicketCanvas"></canvas>
-        <div class="actions"><button class="primary" id="btnDownloadSingle">Download PNG</button><button id="btnPrintSingle">Print</button></div>
-        <details><summary>Ticket details</summary>
-          <p id="payloadDisplay"></p>
-          <div class="actions"><button id="btnCopyPayload">Copy barcode</button><button id="btnAddToRegistry">Save to guest list</button></div>
-          <p class="small">Only guests in the uploaded CSV can check in.</p>
-        </details>
+        <div class="actions"><button class="primary" id="btnDownloadSingle">Download PNG</button><button id="btnPrintSingle">Print</button><button id="btnAddToRegistry">Save to guests</button></div>
       </div>
     </div>
   </section>
@@ -214,7 +159,6 @@
       <div class="modal-head">
         <div>
           <strong id="modalTitle" style="font-size:16px">Ticket Preview</strong>
-          <div class="hint mono" id="modalPayload"></div>
         </div>
         <button class="btn btn-outline btn-sm" id="btnCloseModal">Close</button>
       </div>

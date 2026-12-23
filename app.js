@@ -3,24 +3,16 @@
  * - Single-ticket live preview & PNG/print export
  * - RFC-4180 multiline CSV parser tailored for Christmas Registration.csv
  * - Bulk ZIP export & A4 print sheet
- * - Camera barcode scanner (ZXing WASM) + USB scanner gun + manual verification
  * - Persistent localStorage check-in registry + CSV export
  */
 (function () {
   const STORAGE_KEY = "yali_christmas_registry_v1";
-  const LOG_KEY = "yali_christmas_scanlog_v1";
 
   let guests = [];
-  let scanLog = [];
   let activeFilter = "all";
   let modalGuest = null;
-  let camRunning = false;
-  let lastScannedPayload = "";
-  let lastScanAt = 0;
   let importVersion = 0;
-  const tickets = new Map();
-  let audioContext;
-  let signalTimer;
+  const approvedGuests = new Map();
 
   // Helpers
   const $ = (id) => document.getElementById(id);
@@ -51,48 +43,10 @@
     return `yali-ticket-${regNo || "00000000"}-${clean || "guest"}.png`;
   }
 
-  // Start Web Audio during a user gesture, before camera permission resolves.
-  function enableSound() {
-    if (!$("chkSound").checked) return;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      audioContext ??= new AC();
-      if (audioContext.state !== "running") audioContext.resume().catch(() => {});
-      return audioContext;
-    } catch (_) {}
-  }
-
-  $("chkSound").addEventListener("change", () => playBeep("valid"));
-  function playBeep(type) {
-    const ac = enableSound();
-    if (!ac) return;
-    try {
-      const seq =
-        type === "valid"
-          ? [[660, 0, 0.11], [880, 0.12, 0.16]]
-          : type === "duplicate"
-          ? [[520, 0, 0.12], [520, 0.16, 0.12]]
-          : [[240, 0, 0.25]];
-      seq.forEach(([freq, delay, dur]) => {
-        const osc = ac.createOscillator();
-        const gain = ac.createGain();
-        osc.frequency.value = freq;
-        osc.type = type === "invalid" ? "sawtooth" : "sine";
-        gain.gain.setValueAtTime(0.22, ac.currentTime + delay);
-        gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + delay + dur);
-        osc.connect(gain);
-        gain.connect(ac.destination);
-        osc.start(ac.currentTime + delay);
-        osc.stop(ac.currentTime + delay + dur);
-      });
-    } catch (_) {}
-  }
-
   // Persistence
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(guests));
-      localStorage.setItem(LOG_KEY, JSON.stringify(scanLog.slice(0, 120)));
     } catch (_) {}
     updateBadgesAndStats();
   }
@@ -101,11 +55,8 @@
     try {
       const g = localStorage.getItem(STORAGE_KEY);
       if (g) guests = JSON.parse(g) || [];
-      const l = localStorage.getItem(LOG_KEY);
-      if (l) scanLog = JSON.parse(l) || [];
     } catch (_) {
       guests = [];
-      scanLog = [];
     }
   }
 
@@ -191,7 +142,7 @@
       return { parsed: [], error: "Could not locate Registration No. and Email/Username columns." };
     }
 
-    const existingMap = new Map(guests.map((g) => [g.payload, g]));
+    const existingMap = new Map(guests.map(g => [g.regNo, g]));
     const seenRegs = new Set();
     const seenEmails = new Set();
     const parsed = [];
@@ -209,7 +160,6 @@
       const year = String(col.year >= 0 ? r[col.year] ?? "" : "").trim();
       const gender = String(col.gender >= 0 ? r[col.gender] ?? "" : "").trim();
       const stay = YaliTicket.normalizeStay(col.stay >= 0 ? r[col.stay] : "");
-      const payload = YaliTicket.buildPayload(regNo, email);
 
       const warnings = [];
       if (!/^\d{8}$/.test(regNo)) warnings.push("Reg No not 8 digits");
@@ -220,10 +170,10 @@
       seenRegs.add(regNo);
       seenEmails.add(email);
 
-      const prev = existingMap.get(payload);
+      const previous = existingMap.get(regNo);
+      const prev = previous?.email === email ? previous : null;
       parsed.push({
-        id: payload,
-        payload,
+        id: String(i),
         regNo,
         email,
         name,
@@ -246,7 +196,6 @@
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
-    if (tabName !== "scanner") stopCamera();
     if (tabName === "bulk") renderBulkTable();
     if (tabName === "generator") updateLivePreview();
   }
@@ -281,7 +230,6 @@
       year: $("inYear").value,
       stay: $("inStay").value,
       phone: $("inPhone").value.trim(),
-      payload: YaliTicket.buildPayload(regNo, email)
     };
   }
 
@@ -298,12 +246,12 @@
     $("regHint").className = "hint" + (!regOk && regNo.length > 0 ? " error" : "");
 
     $("emailHint").textContent = emailOk
-      ? "Combined with Reg No. inside the Code-128 barcode"
+      ? "Valid email"
       : "Enter a valid email address";
     $("emailHint").className = "hint" + (!emailOk && email.length > 0 ? " error" : "");
 
     const ready = regOk && emailOk;
-    $("previewStatus").textContent = ready ? "Barcode Ready" : "Check Inputs";
+    $("previewStatus").textContent = ready ? "Ready" : "Check Inputs";
     $("previewStatus").className = "tag " + (ready ? "tag-in" : "tag-warn");
     $("btnDownloadSingle").disabled = $("btnPrintSingle").disabled = !ready;
     return ready;
@@ -313,7 +261,6 @@
   async function updateLivePreview() {
     const token = ++renderToken;
     const g = getFormGuest();
-    $("payloadDisplay").textContent = g.payload;
     $("liveTicketCanvas").hidden = !validateGeneratorInputs();
     if ($("liveTicketCanvas").hidden) return;
     await ensureFonts();
@@ -337,16 +284,6 @@
     $("inPhone").value = "9876543210";
     updateLivePreview();
     showToast("Sample ticket loaded");
-  });
-
-  $("btnCopyPayload").addEventListener("click", async () => {
-    const p = $("payloadDisplay").textContent;
-    try {
-      await navigator.clipboard.writeText(p);
-      showToast("Barcode payload copied");
-    } catch (_) {
-      showToast(p);
-    }
   });
 
   async function downloadCanvasPNG(canvas, filename) {
@@ -379,14 +316,13 @@
       return;
     }
     const g = getFormGuest();
-    const idx = guests.findIndex((x) => x.regNo === g.regNo || x.payload === g.payload);
-    if (idx >= 0 && tickets.has(g.regNo)) {
+    const idx = guests.findIndex((x) => x.regNo === g.regNo);
+    if (idx >= 0 && approvedGuests.has(g.regNo)) {
       showToast("Update this registered guest in the CSV and upload it again.");
       return;
     }
     const entry = {
-      id: g.payload,
-      payload: g.payload,
+      id: idx >= 0 ? guests[idx].id : crypto.randomUUID(),
       regNo: g.regNo,
       email: g.email,
       name: g.name,
@@ -409,53 +345,28 @@
   });
 
   // Bulk CSV Handling
-  function lockGate(message) {
-    importVersion++;
-    tickets.clear();
-    stopCamera();
-    $("manualScanForm").hidden = $("scanResultBox").hidden = true;
-    lastScannedPayload = "";
-    $("manualScanInput").value = "";
-    $("gateList").textContent = message;
-    $("scanResultBox").className = "scan-result";
-    $("scanResultBox").textContent = "";
-    $("gateSignal").hidden = true;
-    renderScanLog();
-    updateBadgesAndStats();
-    renderBulkTable();
-  }
-
   function loadCSVText(text, sourceLabel, demo = false) {
     const { parsed, error } = parseGuestsFromCSVText(text);
     if (!demo && !error) {
       const seen = new Set();
       for (const guest of parsed) {
         if (seen.has(guest.regNo)) {
-          tickets.delete(guest.regNo);
+          approvedGuests.delete(guest.regNo);
           continue;
         }
         seen.add(guest.regNo);
         if (/^\d{8}$/.test(guest.regNo) && /^[^\s@|]+@[^\s@|]+\.[^\s@|]+$/.test(guest.email)) {
-          tickets.set(guest.regNo, guest);
+          approvedGuests.set(guest.regNo, guest);
         }
       }
     }
-    if (error || (!demo && !tickets.size)) {
-      const reason = error || "No valid, unique registration numbers with email addresses.";
-      lockGate("Locked · " + reason);
-      showToast(reason);
+    if (error || (!demo && !approvedGuests.size)) {
+      showToast(error || "No valid, unique registration numbers with email addresses.");
       return;
     }
     guests = parsed;
-    if (!demo) {
-      TicketReader.prepare().catch(() => { $("camError").textContent = "Reader unavailable. Refresh or use manual entry."; });
-      const skipped = guests.length - tickets.size;
-      $("gateList").textContent = sourceLabel + " · " + tickets.size + " eligible" +
-        (skipped ? " · " + skipped + " blocked (invalid or repeated registration)" : "");
-    }
     saveState();
     renderBulkTable();
-    renderScanLog();
 
     const warnCount = guests.filter((g) => g.warnings.length > 0).length;
     showToast(`Loaded ${guests.length} guests from ${sourceLabel}${warnCount ? ` (${warnCount} warnings)` : ""}`);
@@ -463,20 +374,19 @@
 
   async function importCSV(file) {
     if (!file) return;
-    lockGate("Reading CSV…");
-    const version = importVersion;
+    const version = ++importVersion;
+    approvedGuests.clear();
+    renderBulkTable();
     try {
       const text = await file.text();
       if (version === importVersion) loadCSVText(text, file.name);
     } catch (_) {
       if (version === importVersion) {
-        lockGate("Locked · Could not read CSV");
         showToast("Could not read CSV");
       }
     }
   }
 
-  $("btnGateCsv").onclick = () => { enableSound(); $("csvFileInput").click(); };
   $("btnChooseCsv").addEventListener("click", (e) => {
     e.stopPropagation();
     $("csvFileInput").click();
@@ -514,7 +424,8 @@
       '"2026/12/23 5:31:00 PM GMT+5:30","diya.menon@example.com","Diya Menon","9876543211","12500002","Veg","2nd Year","Female","Hostler","Yes"',
       '"2026/12/23 5:32:00 PM GMT+5:30","rohan.nair@example.com","Rohan Nair","9876543212","12400003","Non Veg","3rd Year","Male","Day Scholar","No"'
     ].join("\n");
-    lockGate("Demo only · Upload your CSV for check-in");
+    importVersion++;
+    approvedGuests.clear();
     loadCSVText(demoCsv, "Demo CSV (3 Fictional Guests)", true);
   });
 
@@ -529,13 +440,12 @@
 
   $("btnClearRegistry").addEventListener("click", () => {
     if (!confirm("Clear all guests and check-ins on this device?")) return;
-    lockGate("No CSV loaded");
+    importVersion++;
+    approvedGuests.clear();
     guests = [];
-    scanLog = [];
     saveState();
     renderBulkTable();
-    renderScanLog();
-    showToast("Cleared guest list and scan log");
+    showToast("Cleared guest list");
   });
 
   function updateBadgesAndStats() {
@@ -554,18 +464,6 @@
     $("stWineNo").textContent = wineNo;
     $("stChecked").textContent = checked;
 
-    const admitted = Array.from(tickets.values()).filter(g => g.checkedIn).length;
-    $("scChecked").textContent = admitted;
-    $("eligible").textContent = tickets.size;
-    $("attendance").max = tickets.size || 1;
-    $("attendance").value = admitted;
-    $("btnGateCsv").hidden = !!tickets.size;
-    $("replace").hidden = $("btnStartCam").hidden = !tickets.size;
-    $("promptTitle").textContent = tickets.size ? "Ready to scan" : "Load your guest list";
-    $("promptHint").textContent = tickets.size ? "Center the QR code or fill the frame with the barcode." : "Use a CSV with registration numbers and emails.";
-    for (const id of ["btnManual", "btnPhoto", "manualScanInput"]) $(id).disabled = !tickets.size;
-    $("manualScanForm").querySelector("button").disabled = !tickets.size;
-    $("btnStartCam").disabled = camRunning || !tickets.size;
     $("btnLoadSampleCsv").hidden = !!guests.length;
     $("btnDownloadZip").disabled = total === 0;
     $("btnPrintAll").disabled = total === 0;
@@ -623,7 +521,7 @@
             <div class="row-actions">
               <button class="btn btn-outline btn-sm" data-action="preview" data-id="${escapeHtml(g.id)}">Preview</button>
               <button class="btn btn-primary btn-sm" data-action="png" data-id="${escapeHtml(g.id)}">PNG</button>
-              <button class="btn btn-outline btn-sm" data-action="toggle-in" ${!g.checkedIn && tickets.get(g.regNo) !== g ? "disabled" : ""} data-id="${escapeHtml(g.id)}">${g.checkedIn ? "Undo" : "Check In"}</button>
+              <button class="btn btn-outline btn-sm" data-action="toggle-in" ${!g.checkedIn && approvedGuests.get(g.regNo) !== g ? "disabled" : ""} data-id="${escapeHtml(g.id)}">${g.checkedIn ? "Undo" : "Check In"}</button>
             </div>
           </td>
         </tr>`;
@@ -641,7 +539,6 @@
     if (btn.dataset.action === "preview") {
       modalGuest = g;
       $("modalTitle").textContent = `${g.name} — ${g.regNo}`;
-      $("modalPayload").textContent = g.payload;
       $("previewModal").classList.add("open");
       await ensureFonts();
       await YaliTicket.renderTicket($("modalCanvas"), g, { scale: 2, basePath: "assets/" });
@@ -657,15 +554,13 @@
         g.checkedInAt = null;
         showToast(`Undid check-in for ${g.name}`);
       } else {
-        if (tickets.get(g.regNo) !== g) return;
+        if (approvedGuests.get(g.regNo) !== g) return;
         g.checkedIn = true;
         g.checkedInAt = new Date().toLocaleTimeString();
-        scanLog.unshift({ time: g.checkedInAt, name: g.name, regNo: g.regNo, status: "valid" });
         showToast(`Checked in ${g.name}`);
       }
       saveState();
       renderBulkTable();
-      renderScanLog();
     }
   });
 
@@ -766,8 +661,8 @@
 
   $("btnExportCsv").addEventListener("click", () => {
     const rows = [
-      ["Name", "Reg No", "Email", "Barcode Payload", "Phone", "Year", "Stay", "Food", "Wine", "Checked In", "Checked In At"],
-      ...guests.map((g) => [g.name, g.regNo, g.email, g.payload, g.phone, g.year, g.stay, g.food, g.wine, g.checkedIn ? "Yes" : "No", g.checkedInAt || ""])
+      ["Name", "Reg No", "Email", "Phone", "Year", "Stay", "Food", "Wine", "Checked In", "Checked In At"],
+      ...guests.map((g) => [g.name, g.regNo, g.email, g.phone, g.year, g.stay, g.food, g.wine, g.checkedIn ? "Yes" : "No", g.checkedInAt || ""])
     ];
     exportCSVFile(rows, "yali-christmas-guests-status.csv");
   });
@@ -782,223 +677,7 @@
     showToast(`Exported ${checked.length} check-ins`);
   });
 
-  // Scanner & Check-In Logic
-  function renderScanLog() {
-    const box = $("scanLogList");
-    scanLog.length = Math.min(scanLog.length, 120);
-    if (!scanLog.length || !tickets.size) {
-      box.innerHTML = '<div class="empty-state" style="padding:20px">Scanned tickets will appear here.</div>';
-      return;
-    }
-    box.innerHTML = scanLog
-      .slice(0, 12)
-      .map(
-        (item) => `
-      <div class="scan-log-item">
-        <div>
-          <strong>${escapeHtml(item.name || item.raw)}</strong>
-          <span class="mono" style="color:var(--muted);margin-left:6px">${escapeHtml(item.regNo || "")}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <span class="tag ${item.status === "valid" ? "tag-in" : item.status === "duplicate" ? "tag-warn" : "tag-nonveg"}">${escapeHtml(item.status)}</span>
-          <span style="font-size:11px;color:var(--muted)">${escapeHtml(item.time)}</span>
-        </div>
-      </div>`
-      )
-      .join("");
-  }
-
-  function signal(type, message) {
-    const banner = $("gateSignal");
-    clearTimeout(signalTimer);
-    banner.className = type;
-    banner.textContent = message;
-    banner.hidden = false;
-    signalTimer = setTimeout(() => { banner.hidden = true; }, 3000);
-    playBeep(type);
-  }
-
-  function handleScanInput(raw, camera = false) {
-    if (!tickets.size) {
-      showToast("Upload your registration CSV first");
-      return;
-    }
-    const cleaned = String(raw || "").trim();
-    if (!cleaned) return;
-    if (camera) {
-      if (!$("tab-scanner").classList.contains("active")) return;
-      const now = Date.now();
-      const held = cleaned === lastScannedPayload && now - lastScanAt < 1500;
-      lastScannedPayload = cleaned;
-      lastScanAt = now;
-      if (held) return;
-    }
-
-    const time = new Date().toLocaleTimeString();
-    const box = $("scanResultBox");
-    box.hidden = false;
-    const g = tickets.get(cleaned.split("|", 1)[0]);
-    if (!g || g.payload !== cleaned.toLowerCase()) {
-      signal("invalid", "STOP · Ticket does not match CSV");
-      scanLog.unshift({ time, name: "Unknown ticket", regNo: "", status: "invalid" });
-      box.className = "scan-result invalid";
-      box.innerHTML = `
-        <div class="scan-status">Stop · Do not admit</div>
-        <div class="scan-name" style="font-size:21px">No matching ticket in this CSV</div>
-        <div class="scan-meta">Scanned: <span class="mono">${escapeHtml(cleaned)}</span></div>`;
-      saveState();
-      renderScanLog();
-      return;
-    }
-
-    const duplicate = g.checkedIn;
-    const status = duplicate ? "duplicate" : "valid";
-    if (!duplicate) {
-      g.checkedIn = true;
-      g.checkedInAt = time;
-    }
-    signal(status, duplicate ? "STOP · Already checked in" : "✓ ADMIT · " + g.name);
-    scanLog.unshift({ time, name: g.name, regNo: g.regNo, status });
-    box.className = "scan-result " + status;
-    box.innerHTML = `
-      <strong>${duplicate ? "Already checked in" : "Admit"} · ${escapeHtml(g.name)}</strong>
-      <div>${escapeHtml(g.regNo)} · ${escapeHtml(g.food)} · Wine ${escapeHtml(g.wine)} · ${escapeHtml(g.checkedInAt)}</div>`;
-
-    saveState();
-    renderBulkTable();
-    renderScanLog();
-  }
-
-  $("manualScanForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const val = $("manualScanInput").value.trim();
-    if (!val) return;
-    handleScanInput(val);
-    $("manualScanInput").value = "";
-    $("manualScanInput").focus();
-  });
-
-  const video = $("camera");
-  let session = 0;
-  let timer;
-
-  function stopCamera() {
-    session++;
-    clearTimeout(timer);
-    camRunning = false;
-    video.srcObject?.getTracks().forEach(track => track.stop());
-    video.srcObject = null;
-    video.hidden = $("guide").hidden = $("btnStopCam").hidden = true;
-    $("camPlaceholder").hidden = false;
-    $("btnStartCam").disabled = !tickets.size;
-    $("gateSignal").hidden = $("scanResultBox").hidden = true;
-    $("promptTitle").textContent = tickets.size ? "Ready to scan" : "Load your guest list";
-    $("camError").textContent = "";
-  }
-
-  $("btnStopCam").onclick = stopCamera;
-  window.addEventListener("pagehide", stopCamera);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden && camRunning) stopCamera();
-  });
-
-  async function scanFrame(id, frame) {
-    if (id !== session) return;
-    const start = performance.now();
-    try {
-      if (video.readyState >= 2) {
-        const code = await TicketReader.decode(video, frame);
-        if (id !== session) return;
-        if (code) handleScanInput(code, true);
-      }
-      timer = setTimeout(() => scanFrame(id, frame+1), Math.max(10, 85 - (performance.now()-start)));
-    } catch (error) {
-      if (id !== session) return;
-      stopCamera();
-      $("camError").textContent = "Reader unavailable. Refresh the page or enter the full barcode.";
-      console.error(error);
-    }
-  }
-
-  $("btnStartCam").onclick = async () => {
-    if (!tickets.size || camRunning) return;
-    enableSound();
-    const id = ++session;
-    camRunning = true;
-    lastScannedPayload = "";
-    $("btnStartCam").disabled = true;
-    $("btnStopCam").hidden = false;
-    $("gateSignal").hidden = $("scanResultBox").hidden = $("manualScanForm").hidden = true;
-    $("promptTitle").textContent = "Opening camera…";
-    $("camError").textContent = "";
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {facingMode: {ideal:"environment"}, width:{ideal:1920}, height:{ideal:1080}}
-      });
-      if (id !== session) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
-      video.srcObject = stream;
-      const track = stream.getVideoTracks()[0];
-      track.onended = () => { if (id === session) stopCamera(); };
-      if (track.getCapabilities?.().focusMode?.includes("continuous")) {
-        track.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(() => {});
-      }
-      video.hidden = false;
-      await video.play();
-      if (id !== session) return;
-      $("camPlaceholder").hidden = true;
-      $("guide").hidden = false;
-      scanFrame(id, 0);
-    } catch (error) {
-      if (id !== session) return;
-      stopCamera();
-      $("camError").textContent = error.name === "NotAllowedError"
-        ? "Allow camera access in your browser settings or scan a photo."
-        : "Camera unavailable. Close other camera apps or scan a photo.";
-    }
-  };
-
-  $("btnPhoto").onclick = () => {
-    enableSound();
-    stopCamera();
-    $("photoInput").click();
-  };
-  $("photoInput").onchange = async event => {
-    const file = event.target.files[0];
-    if (!file || !tickets.size) return;
-    event.target.value = "";
-    const id = ++session;
-    const image = new Image();
-    image.src = URL.createObjectURL(file);
-    $("camError").textContent = "Reading photo…";
-    $("gateSignal").hidden = $("scanResultBox").hidden = true;
-    try {
-      await image.decode();
-      const code = await TicketReader.decode(image, 0, true);
-      if (id !== session) return;
-      $("camError").textContent = code ? "" : "No code found. Use a sharper photo of the entire barcode or QR code.";
-      if (code) handleScanInput(code);
-    } catch (_) {
-      if (id === session) $("camError").textContent = "Could not read this image. Try a PNG or JPEG.";
-    } finally {
-      URL.revokeObjectURL(image.src);
-    }
-  };
-  $("btnManual").onclick = () => {
-    const form = $("manualScanForm");
-    form.hidden = !form.hidden;
-    if (!form.hidden) {
-      stopCamera();
-      $("manualScanInput").focus();
-    }
-  };
-  $("manage").onclick = () => switchTab("bulk");
-  $("replace").onclick = () => $("csvFileInput").click();
-
-  // Boot
   loadState();
-  lockGate("No CSV loaded");
+  updateBadgesAndStats();
+  updateLivePreview();
 })();

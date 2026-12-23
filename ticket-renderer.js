@@ -1,8 +1,7 @@
 /**
  * Yali Christmas Party — High-Resolution Ticket Canvas Renderer
  * Shared by the standalone web app AND headless sample ticket export.
- * Renders crisp 2200×840 px (1100×420 @ 2x) candy-cane Christmas tickets
- * with a real scannable vertical Code-128 barcode encoding "<8-digit>|<email>".
+ * Renders printable invitations with a personalized guest stub.
  */
 (function (global) {
   const TICKET_W = 1100;
@@ -38,12 +37,6 @@
   function normalizeWine(raw) {
     const s = String(raw || "").trim();
     return /^y/i.test(s) ? "Yes" : "No";
-  }
-
-  function buildPayload(regNo, email) {
-    const r = String(regNo || "").trim();
-    const e = String(email || "").trim().toLowerCase();
-    return `${r}|${e}`;
   }
 
   function roundRectPath(ctx, x, y, w, h, r) {
@@ -121,21 +114,6 @@
     return pw;
   }
 
-  function generateBarcodeCanvas(payload) {
-    const bc = document.createElement("canvas");
-    // Transparent background merges barcode bars directly into the beige cream cardstock with zero outline/border
-    global.JsBarcode(bc, payload, {
-      format: "CODE128",
-      displayValue: false,
-      background: "transparent",
-      lineColor: "#141816",
-      width: 3,
-      height: 180,
-      margin: 0
-    });
-    return bc;
-  }
-
   function fitText(ctx, text, maxW, fontFamily, weight, maxSize, minSize) {
     let size = maxSize;
     while (size >= minSize) {
@@ -165,7 +143,6 @@
     const wine = normalizeWine(attendee.wine);
     const year = String(attendee.year || "").trim();
     const stay = normalizeStay(attendee.stay);
-    const payload = buildPayload(regNo, email);
 
     // 1. Crisp vertical red-and-white candy-cane striped border
     ctx.fillStyle = "#FFFFFF";
@@ -333,7 +310,7 @@
     ctx.font = "400 28px 'Allura', cursive";
     ctx.fillText(`${ev.noteLabel}  ${ev.noteText}`, cx, 364);
 
-    // 5. Perforated tear line between main ticket and barcode stub
+    // 5. Perforated tear line between main ticket and guest stub
     const tearX = 740;
     ctx.save();
     ctx.strokeStyle = "#1F2421";
@@ -362,97 +339,45 @@
     drawNotch(innerY);
     drawNotch(innerY + innerH);
 
-    // 6. Vertical Scannable Code-128 Barcode right next to the tear line,
-    // merged directly onto the warm cream/beige card (NO white box or outline border!).
-    const bcCanvas = generateBarcodeCanvas(payload);
-    const bcSlotX = tearX + 16;
-    const bcSlotW = 62;
-    const bcSlotY = innerY + 26;
-    const bcSlotH = innerH - 52; // 324 CSS px = 972 px at 3x!
-
-    ctx.save();
-    ctx.translate(bcSlotX + bcSlotW / 2, bcSlotY + bcSlotH / 2);
-    ctx.rotate(-Math.PI / 2);
-    // Keep barcode bars crisp with zero blurring
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(bcCanvas, -bcSlotH / 2, -bcSlotW / 2, bcSlotH, bcSlotW);
-    ctx.restore();
-
-    // 7. Personalized Guest Stub Column (x: 838 .. 1054)
-    const sx = tearX + 98;
-    const sMaxW = innerX + innerW - sx - 16; // ~214 px
-    const drawStubLabel = (label, y) => {
+    // Center the guest details between the perforation and the outer border.
+    const sx = tearX + 30;
+    const width = innerX + innerW - sx - 30;
+    const label = (title, y, x = sx) => {
       ctx.fillStyle = "#9B2019";
-      ctx.font = "400 24px 'Allura', cursive";
+      ctx.font = "400 26px Allura, cursive";
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      ctx.fillText(label, sx, y);
+      ctx.fillText(title, x, y);
     };
-
-    // To: (Attendee Name)
-    drawStubLabel("To:", 72);
-    ctx.fillStyle = "#111614";
-    const nameUpper = name.toUpperCase();
-    const nameSize = fitText(ctx, nameUpper, sMaxW, "Montserrat, sans-serif", "800", 16.5, 11);
-    ctx.font = `800 ${nameSize}px Montserrat, sans-serif`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(nameUpper, sx, 92);
-
-    // Reg No: (8-digit Registration Number)
-    drawStubLabel("Reg No:", 134);
-    ctx.fillStyle = "#111614";
-    ctx.font = "800 16px Montserrat, sans-serif";
-    ctx.fillText(regNo, sx, 160);
-
-    // Email (compact clean line so it is visibly bound to barcode)
-    ctx.fillStyle = "#5B645F";
-    const emailSize = fitText(ctx, email, sMaxW, "Montserrat, sans-serif", "600", 9.2, 6.8);
-    ctx.font = `600 ${emailSize}px Montserrat, sans-serif`;
-    ctx.fillText(email, sx, 176);
-
-    // Year / Stay
-    if (year || stay) {
-      drawStubLabel("Pass Info:", 216);
-      const meta = [year, stay].filter(Boolean).join("  ·  ").toUpperCase();
-      ctx.fillStyle = "#1D2621";
-      const metaSize = fitText(ctx, meta, sMaxW, "Montserrat, sans-serif", "700", 11.5, 9);
-      ctx.font = `700 ${metaSize}px Montserrat, sans-serif`;
-      ctx.fillText(meta, sx, 235);
+    const value = (text, y, size, weight = 800) => {
+      const fontSize = fitText(ctx, text, width, "Montserrat, sans-serif", weight, size, 10);
+      ctx.font = weight + " " + fontSize + "px Montserrat, sans-serif";
+      ctx.fillStyle = "#152d24";
+      ctx.fillText(text, sx, y, width);
+    };
+    label("Guest", 72);
+    value(name.toUpperCase(), 101, 21);
+    value(email, 122, 12, 600);
+    label("Registration No.", 166);
+    value(regNo, 192, 19);
+    const meta = [year, stay].filter(Boolean).join("  ·  ");
+    if (meta) {
+      label("Pass info", 234);
+      value(meta, 255, 14, 700);
     }
-
-    // The same full payload is available to both legacy USB readers and cameras.
-    drawStubLabel("Food:", 275);
-    drawPill(ctx, food.toUpperCase(), sx, 282, {
+    ctx.fillStyle = "#c9cfbf";
+    ctx.fillRect(sx, 280, width, 1);
+    label("Food", 318);
+    label("Wine", 318, sx + 153);
+    drawPill(ctx, food.toUpperCase(), sx, 329, {
       bg: "#E6F4EC", border: "#1E7B48", color: "#145A34",
-      font: "800 10.5px Montserrat, sans-serif", padX: 10, height: 21
+      font: "800 12px Montserrat, sans-serif", padX: 14, height: 25
     });
-    drawStubLabel("Wine:", 333);
-    drawPill(ctx, wine.toUpperCase(), sx, 340, {
+    drawPill(ctx, wine.toUpperCase(), sx + 153, 329, {
       bg: "#FDF2DC", border: "#B88424", color: "#7F560C",
-      font: "800 10.5px Montserrat, sans-serif", padX: 10, height: 21
+      font: "800 12px Montserrat, sans-serif", padX: 14, height: 25
     });
-
-    const qr = global.qrcode(0, "M");
-    qr.addData(payload);
-    qr.make();
-    const count = qr.getModuleCount();
-    ctx.save();
-    ctx.resetTransform();
-    const unit = Math.floor(122 * scale / (count + 8));
-    const left = Math.round(996 * scale - count * unit / 2);
-    const top = Math.round(311 * scale - count * unit / 2);
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(left - 4*unit, top - 4*unit, (count+8)*unit, (count+8)*unit);
-    ctx.fillStyle = "#111614";
-    for (let r = 0; r < count; r++) {
-      for (let c = 0; c < count; c++) {
-        if (qr.isDark(r, c)) ctx.fillRect(left + c*unit, top + r*unit, unit, unit);
-      }
-    }
-    ctx.restore();
-
-    return { payload, width: canvas.width, height: canvas.height };
+    return { width: canvas.width, height: canvas.height };
   }
 
   function drawTrackedCentered(ctx, text, cx, y, tracking) {
@@ -474,7 +399,6 @@
     SCALE,
     loadAssets,
     renderTicket,
-    buildPayload,
     normalizeFood,
     normalizeWine,
     normalizeStay
